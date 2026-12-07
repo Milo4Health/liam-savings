@@ -187,7 +187,7 @@ label{display:block;font-weight:800;margin:12px 0 6px}
   .coinbadge{width:42px;height:42px;flex:none}
   .plus{font:800 26px/1 "Baloo 2";color:var(--mint)}.plus.z{color:var(--soft)}
   </style>
-  <div class="card"><h2>My asks</h2><ul class="list" id="myAsks"></ul></div>
+  <div class="card"><h2>My asks</h2><ul class="list" id="myAsks"></ul><div class="pushbox" data-push></div></div>
   <div class="card"><h2>My weeks</h2><ul class="list" id="myWeeks"></ul></div>
 
   <style>
@@ -215,6 +215,10 @@ label{display:block;font-weight:800;margin:12px 0 6px}
 .req{border-top:2px solid var(--line);padding:14px 0}.req:first-child{border-top:0;padding-top:0}
 table{width:100%;border-collapse:collapse;font-size:15px}td{padding:9px 4px;border-top:2px solid var(--line)}td.n{text-align:right;white-space:nowrap;font:800 18px "Baloo 2"}
 .dscore{font:800 60px/1 "Baloo 2";color:var(--ink)}
+.pushbox{margin-top:14px;padding-top:14px;border-top:2px solid var(--line)}
+.pushbox:empty{display:none}
+.pushbox p{margin:0 0 10px;font-size:15px}
+.pushbox .on{color:#0f8a64}
 </style>
 <section id="dad" class="hide">
   <div class="top"><h1>Liam's Jar <span style="font-size:18px;opacity:.85">(Dad)</span></h1>
@@ -226,7 +230,7 @@ table{width:100%;border-collapse:collapse;font-size:15px}td{padding:9px 4px;bord
     <button class="ghost" id="pullNow">Check Mercury now</button>
     <p id="pullMsg" class="small soft" role="status"></p>
   </div>
-  <div class="card"><h2>Requests<span class="count hide" id="reqCount"></span></h2><div id="dReqs"></div></div>
+  <div class="card"><h2>Requests<span class="count hide" id="reqCount"></span></h2><div id="dReqs"></div><div class="pushbox" data-push></div></div>
   <div class="card">
     <h2>Thursday night</h2>
     <p id="thuDone" class="hide" style="margin-top:0"></p>
@@ -580,6 +584,59 @@ function renderLedger() {
   $("dLedger").innerHTML = S.ledger.length ? S.ledger.map(x => `<tr><td>${esc(nice(x.entry_date))}</td><td>${esc(kindWord[x.kind] || x.kind)}${x.note ? `<div class="small soft">${esc(x.note)}</div>` : ""}</td><td class="n">${esc(money(x.amount))}</td></tr>`).join("")
     : `<tr><td class="soft">Nothing yet.</td></tr>`;
 }
+
+// ---------- phone notifications ----------
+const VAPID = "BDAnIO8fh5utV84tcORmDNIGzTMedlXAwLhLON78tPH5yUM9Ysf3U0OSDUXVJVerb9ZR_NMffcMYNOGkfGIM4PI";
+const canPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+let swReg = null;
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js").then(r => { swReg = r; renderPush(); }).catch(() => {});
+  navigator.serviceWorker.addEventListener("message", e => { if (e.data === "refresh" && S.role) load(); });
+}
+const b64ToBytes = s => { const p = "=".repeat((4 - s.length % 4) % 4), b = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+async function pushState() {
+  if (!canPush) return (isIOS && !standalone) ? "homescreen" : "unsupported";
+  if (Notification.permission === "denied") return "blocked";
+  const sub = swReg && await swReg.pushManager.getSubscription();
+  return sub && Notification.permission === "granted" ? "on" : "off";
+}
+async function renderPush() {
+  if (!S.role) return;
+  const st = await pushState(), kid = S.role !== "parent";
+  const what = kid ? "Get a ping when Dad answers." : "Get a ping when Liam asks for money.";
+  const html = {
+    homescreen: `<p class="soft">${what} Open My Jar from its home screen icon to turn these on.</p>`,
+    unsupported: `<p class="soft">This browser can't show notifications.</p>`,
+    blocked: `<p class="soft">Notifications are blocked. Turn them on for My Jar in your phone's Settings, under Notifications.</p>`,
+    off: `<p>${what}</p><button class="ghost" data-push-on>Turn on notifications</button>`,
+    on: `<p class="on">Notifications are on.</p><button class="ghost" data-push-test>Send a test</button><p class="small soft" data-push-msg style="margin-top:8px"></p>`
+  }[st];
+  document.querySelectorAll("[data-push]").forEach(el => el.innerHTML = html);
+}
+document.addEventListener("click", async e => {
+  if (e.target.closest("[data-push-on]")) {
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") { renderPush(); return; }
+      const reg = swReg || await navigator.serviceWorker.ready;
+      const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID) });
+      const j = sub.toJSON();
+      await sb.from("push_subscriptions").upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, user_id: S.user.id }, { onConflict: "endpoint" });
+      renderPush();
+    } catch { document.querySelectorAll("[data-push]").forEach(el => el.insertAdjacentHTML("beforeend", `<p class="small soft">That didn't work. Try again.</p>`)); }
+  }
+  if (e.target.closest("[data-push-test]")) {
+    const m = document.querySelectorAll("[data-push-msg]");
+    m.forEach(x => x.textContent = "Sending...");
+    const { error } = await sb.rpc("send_test_push");
+    m.forEach(x => x.textContent = error ? "Couldn't send. Try again." : "Sent. It should pop up in a few seconds.");
+  }
+});
+const _renderDad = renderDad, _renderLiam = renderLiam;
+renderDad = function () { _renderDad(); renderPush(); };
+renderLiam = function () { _renderLiam(); renderPush(); };
 
 sb.auth.onAuthStateChange(ev => { if (ev === "SIGNED_OUT") location.reload(); });
 boot();
