@@ -219,6 +219,12 @@ table{width:100%;border-collapse:collapse;font-size:15px}td{padding:9px 4px;bord
 .pushbox:empty{display:none}
 .pushbox p{margin:0 0 10px;font-size:15px}
 .pushbox .on{color:#0f8a64}
+.card:has(.pushbox){position:relative}
+.pushbox.corner{margin:0;padding:0;border:0}
+.bell{position:absolute;top:14px;right:14px;width:40px;min-height:40px;padding:0;display:grid;place-items:center;border-radius:50%;background:var(--mintbg);color:#0f8a64;box-shadow:none}
+.bell:active{transform:scale(.94);box-shadow:none}
+.belltip{position:absolute;top:58px;right:14px;background:var(--ink);color:#fff;font-size:13px;border-radius:10px;padding:5px 10px;margin:0;white-space:nowrap}
+.belltip:empty{display:none}
 </style>
 <section id="dad" class="hide">
   <div class="top"><h1>Liam's Jar <span style="font-size:18px;opacity:.85">(Dad)</span></h1>
@@ -611,9 +617,9 @@ async function renderPush() {
     unsupported: `<p class="soft">This browser can't show notifications.</p>`,
     blocked: `<p class="soft">Notifications are blocked. Turn them on for My Jar in your phone's Settings, under Notifications.</p>`,
     off: `<p>${what}</p><button class="ghost" data-push-on>Turn on notifications</button>`,
-    on: `<p class="on">Notifications are on.</p><button class="ghost" data-push-test>Send a test</button><p class="small soft" data-push-msg style="margin-top:8px"></p>`
+    on: `<button class="bell" data-push-test aria-label="Notifications are on. Tap to send a test."><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 22a2.5 2.5 0 0 0 2.4-2h-4.8a2.5 2.5 0 0 0 2.4 2zm7-6V11a7 7 0 0 0-5.5-6.8V3.5a1.5 1.5 0 0 0-3 0v.7A7 7 0 0 0 5 11v5l-2 2v1h18v-1z"/></svg></button><p class="belltip" data-push-msg role="status"></p>`
   }[st];
-  document.querySelectorAll("[data-push]").forEach(el => el.innerHTML = html);
+  document.querySelectorAll("[data-push]").forEach(el => { el.innerHTML = html; el.classList.toggle("corner", st === "on"); });
 }
 document.addEventListener("click", async e => {
   if (e.target.closest("[data-push-on]")) {
@@ -631,7 +637,8 @@ document.addEventListener("click", async e => {
     const m = document.querySelectorAll("[data-push-msg]");
     m.forEach(x => x.textContent = "Sending...");
     const { error } = await sb.rpc("send_test_push");
-    m.forEach(x => x.textContent = error ? "Couldn't send. Try again." : "Sent. It should pop up in a few seconds.");
+    m.forEach(x => x.textContent = error ? "Couldn't send. Try again." : "Test sent");
+    setTimeout(() => m.forEach(x => x.textContent = ""), 3000);
   }
 });
 const _renderDad = renderDad, _renderLiam = renderLiam;
